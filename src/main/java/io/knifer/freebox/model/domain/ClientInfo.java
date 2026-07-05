@@ -77,4 +77,15 @@ public class ClientInfo implements Savable {
 
         return clientInfo;
     }
+
+    public static ClientInfo of(BridgeSourceProfile profile) {
+        ClientInfo clientInfo = new ClientInfo();
+
+        clientInfo.id = profile.getId();
+        clientInfo.clientName = profile.getName();
+        clientInfo.clientType = ClientType.ANDROID_BRIDGE;
+        clientInfo.configUrl = profile.getConfigUrl();
+
+        return clientInfo;
+    }
 }

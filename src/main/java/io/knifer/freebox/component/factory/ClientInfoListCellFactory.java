@@ -48,17 +48,23 @@ public class ClientInfoListCellFactory implements Callback<ListView<ClientInfo>,
                     contextMenu.getItems().add(copyUrlMenuItem);
                     setContextMenu(contextMenu);
                 }
-                setText(item.getName());
                 clientType = item.getClientType();
                 switch (clientType) {
                     case TVBOX_K:
+                        setText("已连接安卓端 | " + item.getName());
                         setGraphic(new FontIcon("fa-tablet:20"));
                         break;
                     case CATVOD_SPIDER:
+                        setText("PC直连源 | " + item.getName());
                         setGraphic(new FontIcon("fa-optin-monster:20"));
                         break;
                     case SINGLE_LIVE:
+                        setText("单独直播源 | " + item.getName());
                         setGraphic(new FontIcon("fa-tv:20"));
+                        break;
+                    case ANDROID_BRIDGE:
+                        setText("安卓桥接配置 | " + item.getName());
+                        setGraphic(new FontIcon("fa-exchange:20"));
                         break;
                 }
             }

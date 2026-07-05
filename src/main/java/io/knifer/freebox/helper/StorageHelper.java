@@ -30,7 +30,7 @@ public class StorageHelper {
         switch (SystemHelper.getPlatform()) {
             case WINDOWS:
                 LOCAL_STORAGE_PATH = Path.of(
-                        System.getProperty("user.home"), "AppData", "Local", "FreeBox"
+                        System.getProperty("user.home"), "AppData", "Local", "FreeBoxPlus"
                 );
                 TEMP_STORAGE_PATH = LOCAL_STORAGE_PATH.resolve("temp");
                 break;
@@ -38,8 +38,8 @@ public class StorageHelper {
             case RPM_LINUX:
             case OTHER_LINUX:
             case MAC:
-                LOCAL_STORAGE_PATH = Path.of(System.getProperty("user.home"), ".freebox");
-                TEMP_STORAGE_PATH = Path.of("/tmp/freebox/");
+                LOCAL_STORAGE_PATH = Path.of(System.getProperty("user.home"), ".freebox-plus");
+                TEMP_STORAGE_PATH = Path.of("/tmp/freebox-plus/");
                 break;
             default:
                 throw new FBException("unsupported platform");

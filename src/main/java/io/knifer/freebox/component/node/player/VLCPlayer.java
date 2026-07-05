@@ -41,6 +41,8 @@ public class VLCPlayer extends BasePlayer<ImageView> {
 
     private volatile int trackId = -1;
 
+    private final MediaPlayerFactory mediaPlayerFactory;
+
     private final EmbeddedMediaPlayer mediaPlayer;
 
     private final AtomicLong playingResourceId = new AtomicLong();
@@ -55,8 +57,6 @@ public class VLCPlayer extends BasePlayer<ImageView> {
         }
 
         Stage stage = WindowHelper.getStage(parent);
-        MediaPlayerFactory mediaPlayerFactory;
-
         mediaPlayerFactory = SystemHelper.isDebug() ?
                 new MediaPlayerFactory(List.of("-vvv")) : new MediaPlayerFactory();
         mediaPlayer = mediaPlayerFactory.mediaPlayers().newEmbeddedMediaPlayer();
@@ -273,12 +273,36 @@ public class VLCPlayer extends BasePlayer<ImageView> {
 
     @Override
     public void destroy() {
-        super.destroy();
+        if (destroyFlag) {
+
+            return;
+        }
         if (mediaPlayer.status().isPlaying()) {
             SystemHelper.allowSleep();
         }
+        try {
+            mediaPlayer.controls().stop();
+        } catch (Exception e) {
+            log.warn("stop vlc media player failed", e);
+        }
+        try {
+            mediaPlayer.videoSurface().set(null);
+        } catch (Exception e) {
+            log.warn("clear vlc video surface failed", e);
+        }
+        runOnFxAndWait(() -> playerNode.setImage(null));
+        super.destroy();
         playbackExecutor.shutdownNow();
-        mediaPlayer.release();
+        try {
+            mediaPlayer.release();
+        } catch (Exception e) {
+            log.warn("release vlc media player failed", e);
+        }
+        try {
+            mediaPlayerFactory.release();
+        } catch (Exception e) {
+            log.warn("release vlc media player factory failed", e);
+        }
         log.info("vlc media player released");
     }
 

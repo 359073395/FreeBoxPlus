@@ -15,6 +15,8 @@ import org.apache.commons.lang3.SystemUtils;
 import org.apache.commons.lang3.arch.Processor;
 
 import javax.swing.*;
+import java.io.InputStream;
+import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -32,11 +34,12 @@ public class SystemHelper {
     private final static io.knifer.freebox.constant.Platform CURRENT_PLATFORM;
     private final static Architecture CURRENT_ARCHITECTURE;
     private final static EnvProfile ENV_PROFILE = EnvProfile.valueOf(System.getProperty("freebox.profile"));
+    private final static Properties X_PROPERTIES = loadXProperties();
     private final static AtomicBoolean DEBUG_FLAG = new AtomicBoolean(
-            "true".equals(BaseResources.X_PROPERTIES.getProperty(BaseValues.X_DEBUG))
+            "true".equals(X_PROPERTIES.getProperty(BaseValues.X_DEBUG))
     );
     private final static String SYSTEM_SUMMARY = "FreeBox Version: " +
-            BaseResources.X_PROPERTIES.getProperty(BaseValues.X_APP_VERSION) + "\n" +
+            X_PROPERTIES.getProperty(BaseValues.X_APP_VERSION) + "\n" +
             SystemUtil.getOsInfo() +
             SystemUtil.getUserInfo() +
             SystemUtil.getRuntimeInfo() +
@@ -78,6 +81,20 @@ public class SystemHelper {
             case AARCH_64 -> CURRENT_ARCHITECTURE = Architecture.ARM64;
             default -> throw new FBException("unsupported architecture");
         }
+    }
+
+    private Properties loadXProperties() {
+        Properties properties = new Properties();
+
+        try (InputStream in = SystemHelper.class.getClassLoader().getResourceAsStream("x.properties")) {
+            if (in != null) {
+                properties.load(in);
+            }
+        } catch (Exception e) {
+            throw new FBException("load x.properties failed");
+        }
+
+        return properties;
     }
 
     private void sendThreadExecutionState() {

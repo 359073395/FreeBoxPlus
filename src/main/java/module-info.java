@@ -62,6 +62,7 @@ module io.knifer.freebox {
     exports io.knifer.freebox.model.s2c;
     exports io.knifer.freebox.model.bo;
     exports io.knifer.freebox.spider;
+    exports io.knifer.freebox.spider.builtin;
     exports io.knifer.freebox.component.factory;
     exports io.knifer.freebox.net.websocket.core;
     exports io.knifer.freebox.component.router;
@@ -82,6 +83,7 @@ module io.knifer.freebox {
     opens io.knifer.freebox.model.common.diyp to com.google.gson;
     opens io.knifer.freebox.model.s2c to com.google.gson;
     opens io.knifer.freebox.spider to com.google.gson;
+    opens io.knifer.freebox.spider.builtin;
     opens io.knifer.freebox.model.c2s to com.fasterxml.jackson.databind, com.google.gson, filelize;
     opens com.fongmi.quickjs.bean to com.google.gson;
     // for google guice

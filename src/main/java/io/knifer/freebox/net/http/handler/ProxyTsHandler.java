@@ -11,6 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+
 /**
  * ts分片代理
  * 用于ts分片有非标准文件头的情况
@@ -30,13 +33,16 @@ public class ProxyTsHandler implements HttpHandler {
 
     @Override
     public void handle(HttpExchange httpExchange) {
-        String tsUrl = StringUtils.substringAfter(httpExchange.getRequestURI().getPath(), "/proxy/ts/");
+        String tsUrl = URLDecoder.decode(
+                StringUtils.substringAfter(httpExchange.getRequestURI().getRawPath(), "/proxy/ts/"),
+                StandardCharsets.UTF_8
+        );
         byte[] data = ValidationUtil.isURL(tsUrl) ? fixTSHeader(tsUrl) : ArrayUtils.EMPTY_BYTE_ARRAY;
 
         try (httpExchange) {
             httpExchange.getResponseHeaders().add(HttpHeaders.CONTENT_TYPE, "video/MP2T");
             httpExchange.sendResponseHeaders(HttpStatus.HTTP_OK, data.length);
-            httpExchange.getResponseBody().write(fixTSHeader(tsUrl));
+            httpExchange.getResponseBody().write(data);
         } catch (Exception e) {
             log.warn("send response failed", e);
         }

@@ -43,6 +43,10 @@ public class I18nKeys {
     public static final String HOME_IMPORT_API_MESSAGE_INVALID_CONFIG_URL =
             "home.import-api.message.invalid-config-url";
     public static final String HOME_VERSION_INFO = "home.version-info";
+    public static final String BRIDGE_SOURCE_GUIDE_TITLE = "bridge-source.guide.title";
+    public static final String BRIDGE_SOURCE_GUIDE_HEADER = "bridge-source.guide.header";
+    public static final String BRIDGE_SOURCE_GUIDE_CONTENT = "bridge-source.guide.content";
+    public static final String BRIDGE_SOURCE_COPY_URL = "bridge-source.copy-url";
 
     public static final String TV_HOME = "tv.home";
     public static final String TV_LOAD_MORE = "tv.load-more";

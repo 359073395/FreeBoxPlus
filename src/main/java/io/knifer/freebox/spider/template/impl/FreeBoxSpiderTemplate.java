@@ -20,6 +20,7 @@ import io.knifer.freebox.model.s2c.*;
 import io.knifer.freebox.net.websocket.converter.CatVodBeanConverter;
 import io.knifer.freebox.net.websocket.core.ClientManager;
 import io.knifer.freebox.service.FutureWaitingService;
+import io.knifer.freebox.spider.builtin.BuiltInAppYsV2Spider;
 import io.knifer.freebox.spider.SpiderJarLoader;
 import io.knifer.freebox.spider.template.SpiderTemplate;
 import io.knifer.freebox.util.CollectionUtil;
@@ -51,9 +52,11 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
     private final ClientManager clientManager;
     private final SpiderJarLoader spiderJarLoader;
     private final CatVodBeanConverter beanConverter;
+    private final BuiltInAppYsV2Spider builtInAppYsV2Spider;
 
     private FreeBoxApiConfig apiConfig;
     private List<SourceBean> sourceBeans;
+    private List<SourceBean> appYsV2SourceBeans;
 
     private final static ThreadPoolExecutor EXECUTOR =  new ThreadPoolExecutor(
             1,
@@ -73,12 +76,17 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
 
     @Inject
     public FreeBoxSpiderTemplate(
-            ClientManager clientManager, SpiderJarLoader spiderJarLoader, CatVodBeanConverter catVodBeanConverter
+            ClientManager clientManager,
+            SpiderJarLoader spiderJarLoader,
+            CatVodBeanConverter catVodBeanConverter,
+            BuiltInAppYsV2Spider builtInAppYsV2Spider
     ) {
         this.clientManager = clientManager;
         this.spiderJarLoader = spiderJarLoader;
         this.beanConverter = catVodBeanConverter;
+        this.builtInAppYsV2Spider = builtInAppYsV2Spider;
         this.sourceBeans = List.of();
+        this.appYsV2SourceBeans = List.of();
     }
 
     @Override
@@ -122,6 +130,7 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
 
     private void doInit(String configUrl, String jsonVal, Consumer<Boolean> callback) {
         String spiderUrl;
+        List<SourceBean> detectedAppYsV2SourceBeans;
 
         try {
             apiConfig = GsonUtil.fromJson(jsonVal, FreeBoxApiConfig.class);
@@ -140,6 +149,25 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
             return;
         }
         apiConfig.setUrl(configUrl);
+        detectedAppYsV2SourceBeans = apiConfig.getSites()
+                .stream()
+                .map(FreeBoxSourceBean::toSourceBean)
+                .filter(builtInAppYsV2Spider::supports)
+                .toList();
+        appYsV2SourceBeans = builtInAppYsV2Spider.selectPlayableSources(detectedAppYsV2SourceBeans);
+        if (CollectionUtil.isNotEmpty(appYsV2SourceBeans)) {
+            sourceBeans = new ArrayList<>(appYsV2SourceBeans.size() + 1);
+            sourceBeans.add(builtInAppYsV2Spider.createAggregateSource());
+            sourceBeans.addAll(appYsV2SourceBeans);
+            log.info(
+                    "load api config success, use built-in AppYsV2 aggregate source, detectedSize={}, playableSize={}",
+                    detectedAppYsV2SourceBeans.size(),
+                    appYsV2SourceBeans.size()
+            );
+            callback.accept(true);
+
+            return;
+        }
         spiderUrl = apiConfig.getSpider();
         if (
                 !StringUtils.startsWith(spiderUrl, "./") &&
@@ -175,8 +203,17 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
     @Override
     public void getHomeContent(SourceBean sourceBean, Consumer<AbsSortXml> callback) {
         EXECUTOR.execute(() -> {
-            Object spider = getSpider(sourceBean);
-            Result result = GsonUtil.fromJson(SpiderInvokeUtil.homeContent(spider, false), Result.class);
+            Result result;
+
+            if (builtInAppYsV2Spider.isAggregate(sourceBean)) {
+                result = builtInAppYsV2Spider.getHomeContent(appYsV2SourceBeans);
+            } else if (builtInAppYsV2Spider.supports(sourceBean)) {
+                result = builtInAppYsV2Spider.getHomeContent(sourceBean);
+            } else {
+                Object spider = getSpider(sourceBean);
+
+                result = GsonUtil.fromJson(SpiderInvokeUtil.homeContent(spider, false), Result.class);
+            }
 
             log.info("getHomeContent: {}", result);
             callback.accept(
@@ -189,15 +226,25 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
     public void getCategoryContent(GetCategoryContentDTO dto, Consumer<AbsXml> callback) {
         EXECUTOR.execute(() -> {
             String sourceKey = dto.getSourceKey();
-            Object spider = getSpider(sourceKey);
-            HashMap<String, String> filterSelect = dto.getExtend();
-            boolean filter = !filterSelect.isEmpty();
-            Result result = GsonUtil.fromJson(
-                    SpiderInvokeUtil.categoryContent(
-                            spider, dto.getTid(), dto.getPage(), filter, filterSelect
-                    ),
-                    Result.class
-            );
+            SourceBean sourceBean = getSourceBean(sourceKey);
+            Result result;
+
+            if (builtInAppYsV2Spider.isAggregate(sourceBean)) {
+                result = builtInAppYsV2Spider.getHomeContent(appYsV2SourceBeans);
+            } else if (builtInAppYsV2Spider.supports(sourceBean)) {
+                result = builtInAppYsV2Spider.getCategoryContent(sourceBean, dto);
+            } else {
+                Object spider = getSpider(sourceBean);
+                HashMap<String, String> filterSelect = dto.getExtend();
+                boolean filter = !filterSelect.isEmpty();
+
+                result = GsonUtil.fromJson(
+                        SpiderInvokeUtil.categoryContent(
+                                spider, dto.getTid(), dto.getPage(), filter, filterSelect
+                        ),
+                        Result.class
+                );
+            }
 
             log.info("getCategoryContent: {}", result);
             callback.accept(result == null ? null : beanConverter.resultToAbsXml(result, dto.getSourceKey()));
@@ -207,10 +254,20 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
     @Override
     public void getDetailContent(GetDetailContentDTO dto, Consumer<AbsXml> callback) {
         EXECUTOR.execute(() -> {
-            Object spider = getSpider(dto.getSourceKey());
-            Result result = GsonUtil.fromJson(
-                    SpiderInvokeUtil.detailContent(spider, List.of(dto.getVodId())), Result.class
-            );
+            SourceBean sourceBean = getSourceBean(dto.getSourceKey());
+            Result result;
+
+            if (builtInAppYsV2Spider.isAggregate(sourceBean)) {
+                result = builtInAppYsV2Spider.getDetailContent(appYsV2SourceBeans, dto);
+            } else if (builtInAppYsV2Spider.supports(sourceBean)) {
+                result = builtInAppYsV2Spider.getDetailContent(sourceBean, dto);
+            } else {
+                Object spider = getSpider(sourceBean);
+
+                result = GsonUtil.fromJson(
+                        SpiderInvokeUtil.detailContent(spider, List.of(dto.getVodId())), Result.class
+                );
+            }
 
             log.info("getDetailContent: {}", result);
             callback.accept(result == null ? null : beanConverter.resultToAbsXml(result, dto.getSourceKey()));
@@ -220,13 +277,21 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
     @Override
     public void getPlayerContent(GetPlayerContentDTO dto, Consumer<JsonObject> callback) {
         EXECUTOR.execute(() -> {
-            Object spider = getSpider(dto.getSourceKey());
-            JsonObject sourceResult = GsonUtil.fromJson(
+            SourceBean sourceBean = getSourceBean(dto.getSourceKey());
+            JsonObject sourceResult;
+            JsonObject result;
+
+            if (builtInAppYsV2Spider.isAggregate(sourceBean) || builtInAppYsV2Spider.supports(sourceBean)) {
+                callback.accept(builtInAppYsV2Spider.getPlayerContent(dto));
+
+                return;
+            }
+            Object spider = getSpider(sourceBean);
+
+            sourceResult = GsonUtil.fromJson(
                     SpiderInvokeUtil.playerContent(spider, dto.getPlayFlag(), dto.getVodId(), List.of()),
                     JsonObject.class
             );
-            JsonObject result;
-
             log.info("getPlayerContent: {}", sourceResult);
             if (sourceResult == null) {
                 callback.accept(null);
@@ -282,11 +347,21 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
     @Override
     public void getSearchContent(GetSearchContentDTO dto, Consumer<AbsXml> callback) {
         EXECUTOR.execute(() -> {
-            Object spider = getSpider(dto.getSourceKey());
-            Result result = GsonUtil.fromJson(
-                    SpiderInvokeUtil.searchContent(spider, dto.getKeyword(), false),
-                    Result.class
-            );
+            SourceBean sourceBean = getSourceBean(dto.getSourceKey());
+            Result result;
+
+            if (builtInAppYsV2Spider.isAggregate(sourceBean)) {
+                result = builtInAppYsV2Spider.getSearchContent(appYsV2SourceBeans, dto);
+            } else if (builtInAppYsV2Spider.supports(sourceBean)) {
+                result = builtInAppYsV2Spider.getSearchContent(sourceBean, dto);
+            } else {
+                Object spider = getSpider(sourceBean);
+
+                result = GsonUtil.fromJson(
+                        SpiderInvokeUtil.searchContent(spider, dto.getKeyword(), false),
+                        Result.class
+                );
+            }
 
             log.info("getSearchContent: {}", result);
             callback.accept(result == null ? null : beanConverter.resultToAbsXml(result, dto.getSourceKey()));
@@ -445,14 +520,16 @@ public class FreeBoxSpiderTemplate implements SpiderTemplate {
     }
 
     private Object getSpider(String sourceKey) {
-        SourceBean sourceBean = CollectionUtil.findFirst(
+        return getSpider(getSourceBean(sourceKey));
+    }
+
+    private SourceBean getSourceBean(String sourceKey) {
+        return CollectionUtil.findFirst(
                 sourceBeans,
                 bean -> bean.getKey().equals(sourceKey)
         ).orElseThrow(
                 () -> new FBException("No source bean found for key: " + sourceKey)
         );
-
-        return getSpider(sourceBean);
     }
 
     private Object getSpider(SourceBean sourceBean) {

@@ -16,11 +16,17 @@ import io.knifer.freebox.model.domain.*;
 import io.knifer.freebox.net.http.server.FreeBoxHttpServerHolder;
 import io.knifer.freebox.net.websocket.core.ClientManager;
 import io.knifer.freebox.net.websocket.server.KebSocketServerHolder;
+import io.knifer.freebox.service.BridgeSourceAnalyzer;
+import io.knifer.freebox.service.FutureWaitingService;
 import io.knifer.freebox.service.LoadNetworkInterfaceDataService;
 import io.knifer.freebox.service.UpgradeCheckService;
 import io.knifer.freebox.util.CollectionUtil;
 import io.knifer.freebox.util.FXMLUtil;
+import io.knifer.freebox.util.HttpUtil;
+import io.knifer.freebox.util.catvod.ApiConfigUtil;
+import io.knifer.freebox.util.json.GsonUtil;
 import jakarta.inject.Inject;
+import com.google.gson.JsonSyntaxException;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.collections.ObservableList;
@@ -37,12 +43,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.Pair;
 import org.controlsfx.control.PopOver;
 import org.controlsfx.dialog.CommandLinksDialog;
 
 import java.net.NetworkInterface;
 import java.util.Collection;
+import java.util.List;
 import java.util.function.Consumer;
 
 @Slf4j
@@ -83,17 +91,23 @@ public class HomeController {
     private final Context context;
     private final FreeBoxHttpServerHolder httpServer;
     private final KebSocketServerHolder wsServer;
+    private final BridgeSourceAnalyzer bridgeSourceAnalyzer = new BridgeSourceAnalyzer();
 
     private final BooleanProperty allowVodOpProperty = new SimpleBooleanProperty(false);
     private final BooleanProperty allowLiveOpProperty = new SimpleBooleanProperty(false);
     private final BooleanProperty allowSourceAuditOpProperty = new SimpleBooleanProperty(false);
+    private final BooleanProperty selectedBridgeSourceProperty = new SimpleBooleanProperty(false);
+    private final BooleanProperty selectedRemoteVodSourceProperty = new SimpleBooleanProperty(false);
 
     @FXML
     private void initialize() {
         ObservableList<ClientInfo> clientItems = clientListView.getItems();
 
         checkPlayerInstalledAndUpdateUI();
-        vodButton.disableProperty().bind(allowVodOpProperty.not().or(serviceNotStartWarningText.visibleProperty()));
+        vodButton.disableProperty().bind(
+                allowVodOpProperty.not()
+                        .or(serviceNotStartWarningText.visibleProperty().and(selectedRemoteVodSourceProperty))
+        );
         liveButton.disableProperty().bind(allowLiveOpProperty.not().or(serviceNotStartWarningText.visibleProperty()));
         sourceAuditButton.disableProperty().bind(allowSourceAuditOpProperty.not().or(serviceNotStartWarningText.visibleProperty()));
         clientListView.getSelectionModel()
@@ -106,9 +120,13 @@ public class HomeController {
                         allowVodOpProperty.set(false);
                         allowLiveOpProperty.set(false);
                         allowSourceAuditOpProperty.set(false);
+                        selectedBridgeSourceProperty.set(false);
+                        selectedRemoteVodSourceProperty.set(false);
 
                         return;
                     }
+                    selectedBridgeSourceProperty.set(clientType == ClientType.ANDROID_BRIDGE);
+                    selectedRemoteVodSourceProperty.set(clientType == ClientType.TVBOX_K);
                     switch (clientType) {
                         case CATVOD_SPIDER:
                         case TVBOX_K:
@@ -119,6 +137,11 @@ public class HomeController {
                         case SINGLE_LIVE:
                             allowVodOpProperty.set(false);
                             allowLiveOpProperty.set(true);
+                            allowSourceAuditOpProperty.set(false);
+                            break;
+                        case ANDROID_BRIDGE:
+                            allowVodOpProperty.set(true);
+                            allowLiveOpProperty.set(false);
                             allowSourceAuditOpProperty.set(false);
                             break;
                     }
@@ -140,6 +163,11 @@ public class HomeController {
                         clientManager.register(clientInfo);
                         clientItems.add(clientInfo);
                     });
+            StorageHelper.findAll(BridgeSourceProfile.class)
+                    .values()
+                    .stream()
+                    .map(ClientInfo::of)
+                    .forEach(clientItems::add);
             if (!clientItems.isEmpty()) {
                 clientListView.getSelectionModel().selectFirst();
             }
@@ -322,6 +350,15 @@ public class HomeController {
     private void onVodBtnAction() {
         ClientInfo clientInfo;
 
+        clientInfo = clientListView.getSelectionModel().getSelectedItem();
+        if (clientInfo == null) {
+            return;
+        }
+        if (clientInfo.getClientType() == ClientType.ANDROID_BRIDGE) {
+            openBridgeSource(clientInfo);
+
+            return;
+        }
         if (!PlayerCheckHandler.select().handle()) {
             ToastHelper.showErrorAlert(
                     I18nKeys.HOME_MESSAGE_PLAYER_NOT_FOUND_TITLE,
@@ -331,12 +368,131 @@ public class HomeController {
 
             return;
         }
-        clientInfo = clientListView.getSelectionModel().getSelectedItem();
-        if (clientInfo == null) {
-            return;
-        }
         log.info("open client [{}]", clientInfo.getName());
         openVodClient(clientInfo);
+    }
+
+    private void openBridgeSource(ClientInfo bridgeClientInfo) {
+        List<ClientInfo> androidClients = clientListView.getItems()
+                .stream()
+                .filter(clientInfo -> clientInfo.getClientType() == ClientType.TVBOX_K)
+                .filter(ClientInfo::isOpen)
+                .toList();
+        ClientInfo androidClientInfo;
+
+        if (androidClients.isEmpty()) {
+            openBridgeSourceAsPcDirectIfPossible(bridgeClientInfo);
+
+            return;
+        }
+        if (!PlayerCheckHandler.select().handle()) {
+            ToastHelper.showErrorAlert(
+                    I18nKeys.HOME_MESSAGE_PLAYER_NOT_FOUND_TITLE,
+                    I18nKeys.HOME_MESSAGE_PLAYER_NOT_FOUND,
+                    evt -> {}
+            );
+
+            return;
+        }
+        androidClientInfo = androidClients.size() == 1 ?
+                androidClients.get(0) :
+                selectAndroidBridgeClient(androidClients);
+        if (androidClientInfo == null) {
+            return;
+        }
+        log.info("open bridge source [{}] with android client [{}]", bridgeClientInfo.getName(), androidClientInfo.getName());
+        openVodClient(androidClientInfo);
+    }
+
+    private void openBridgeSourceAsPcDirectIfPossible(ClientInfo bridgeClientInfo) {
+        BridgeSourceProfile profile = StorageHelper.find(bridgeClientInfo.getId(), BridgeSourceProfile.class)
+                .orElse(null);
+        String configUrl;
+        FutureWaitingService<String> service;
+
+        if (profile == null) {
+            ToastHelper.showErrorI18n(I18nKeys.HOME_IMPORT_API_MESSAGE_GET_CONFIG_FAILED);
+
+            return;
+        }
+        if (!PlayerCheckHandler.select().handle()) {
+            ToastHelper.showErrorAlert(
+                    I18nKeys.HOME_MESSAGE_PLAYER_NOT_FOUND_TITLE,
+                    I18nKeys.HOME_MESSAGE_PLAYER_NOT_FOUND,
+                    evt -> {}
+            );
+
+            return;
+        }
+        configUrl = profile.getConfigUrl();
+        if (!StringUtils.startsWithIgnoreCase(configUrl, "http")) {
+            openBridgeSourceGuide(bridgeClientInfo);
+
+            return;
+        }
+        service = new FutureWaitingService<>(HttpUtil.getAsync(
+                configUrl,
+                BaseValues.FETCH_CAT_VOD_API_CONFIG_HTTP_HEADERS
+        ));
+        service.setOnSucceeded(evt -> openAnalyzedBridgeSource(bridgeClientInfo, profile, service.getValue()));
+        service.start();
+    }
+
+    private void openAnalyzedBridgeSource(ClientInfo bridgeClientInfo, BridgeSourceProfile profile, String jsonVal) {
+        FreeBoxApiConfig apiConfig;
+        BridgeSourceAnalysisResult analysisResult;
+        ClientInfo pcClientInfo;
+
+        try {
+            apiConfig = GsonUtil.fromJson(
+                    ApiConfigUtil.parseApiConfigJson(StringUtils.trimToEmpty(jsonVal)),
+                    FreeBoxApiConfig.class
+            );
+        } catch (JsonSyntaxException e) {
+            openBridgeSourceGuide(bridgeClientInfo);
+
+            return;
+        }
+        analysisResult = bridgeSourceAnalyzer.analyze(profile.getConfigUrl(), apiConfig);
+        if (!analysisResult.isInvalid() && !analysisResult.isAndroidBridgeRequired()) {
+            pcClientInfo = ClientInfo.of(profile.getConfigUrl(), ClientType.CATVOD_SPIDER);
+            StorageHelper.save(pcClientInfo);
+            StorageHelper.delete(profile.getId(), BridgeSourceProfile.class);
+            clientListView.getItems().removeIf(item -> item.getId().equals(bridgeClientInfo.getId()));
+            if (!clientManager.isRegistered(pcClientInfo)) {
+                clientManager.register(pcClientInfo);
+            }
+            clientListView.getItems().add(pcClientInfo);
+            clientListView.getSelectionModel().select(pcClientInfo);
+            log.info("converted bridge source [{}] to PC direct source", profile.getName());
+            openVodClient(pcClientInfo);
+
+            return;
+        }
+        openBridgeSourceGuide(bridgeClientInfo);
+    }
+
+    private ClientInfo selectAndroidBridgeClient(List<ClientInfo> androidClients) {
+        ChoiceDialog<ClientInfo> dialog = new ChoiceDialog<>(androidClients.get(0), androidClients);
+
+        dialog.setTitle("选择安卓端");
+        dialog.setHeaderText("检测到多个已连接安卓端");
+        dialog.setContentText("请选择用于解析该桥接源的安卓设备：");
+        WindowHelper.setFontFamily(dialog.getDialogPane(), ConfigHelper.getUsageFontFamily());
+
+        return dialog.showAndWait().orElse(null);
+    }
+
+    private void openBridgeSourceGuide(ClientInfo clientInfo) {
+        BridgeSourceProfile profile = StorageHelper.find(clientInfo.getId(), BridgeSourceProfile.class)
+                .orElse(null);
+
+        if (profile == null) {
+            ToastHelper.showErrorI18n(I18nKeys.HOME_IMPORT_API_MESSAGE_GET_CONFIG_FAILED);
+
+            return;
+        }
+        ImportCatVodApiDialog.showBridgeGuide(profile);
     }
 
     private void openVodClient(ClientInfo clientInfo) {
@@ -387,6 +543,13 @@ public class HomeController {
                     I18nKeys.MESSAGE_CLIENT_UNREGISTERED,
                     clientInfo.getName()
             );
+            case ANDROID_BRIDGE -> {
+                StorageHelper.delete(clientId, BridgeSourceProfile.class);
+                ToastHelper.showInfoI18n(
+                        I18nKeys.HOME_MESSAGE_REMOVE_SPIDER_CONFIG_SUCCEED,
+                        clientInfo.getName()
+                );
+            }
         }
     }
 
@@ -428,6 +591,14 @@ public class HomeController {
                 context.postEvent(new AppEvents.ClientRegisteredEvent(clientInfo));
             }
         };
+        Consumer<BridgeSourceProfile> bridgeSourceProfileConsumer = profile -> {
+            ClientInfo clientInfo = ClientInfo.of(profile);
+
+            StorageHelper.save(profile);
+            clientListView.getItems().removeIf(item -> item.getId().equals(clientInfo.getId()));
+            clientListView.getItems().add(clientInfo);
+            clientListView.getSelectionModel().select(clientInfo);
+        };
         ButtonType result;
         ImportUrlApiDialog importDialog;
 
@@ -437,7 +608,7 @@ public class HomeController {
         importApiSelectTypeDialog.showAndWait();
         result = importApiSelectTypeDialog.getResult();
         if (result == ButtonTypes.CAT_VOD_COMMAND_LINKS_BUTTON_TYPE.getButtonType()) {
-            importDialog = new ImportCatVodApiDialog(clientInfoConsumer);
+            importDialog = new ImportCatVodApiDialog(clientInfoConsumer, bridgeSourceProfileConsumer);
         } else if (result == ButtonTypes.SINGLE_LIVE_COMMAND_LINKS_BUTTON_TYPE.getButtonType()) {
             importDialog = new ImportSingleLiveApiDialog(clientInfoConsumer);
         } else {

@@ -18,5 +18,9 @@ public enum ClientType {
     /**
      * 独立直播源（genre/m3u）
      */
-    SINGLE_LIVE
+    SINGLE_LIVE,
+    /**
+     * 需要安卓端配对桥接的TVBox源配置
+     */
+    ANDROID_BRIDGE
 }

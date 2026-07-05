@@ -73,6 +73,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1296,7 +1297,10 @@ public abstract class BasePlayer<T extends Node> {
         delayedPauseTransition.stop();
         settingsPopOverLabel.destroy();
         volumePopOverLabel.destroy();
-        Platform.runLater(() -> {
+        runOnFxAndWait(() -> {
+            playerPane.setVisible(false);
+            playerPane.getChildren().clear();
+            parent.getChildren().remove(playerPane);
             if (epgStage != null && epgStage.isShowing()) {
                 epgStage.hide();
             }
@@ -1304,6 +1308,27 @@ public abstract class BasePlayer<T extends Node> {
                 liveChannelBanner.destroy();
             }
         });
+    }
+
+    protected void runOnFxAndWait(Runnable action) {
+        FutureTask<Void> task;
+
+        if (Platform.isFxApplicationThread()) {
+            action.run();
+
+            return;
+        }
+        task = new FutureTask<>(() -> {
+            action.run();
+
+            return null;
+        });
+        Platform.runLater(task);
+        try {
+            task.get(3, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            log.warn("run player UI cleanup timeout or failed", e);
+        }
     }
 
     public void setOnStepBackward(Runnable runnable) {

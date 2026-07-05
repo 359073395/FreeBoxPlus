@@ -9,21 +9,26 @@ import io.knifer.freebox.util.UrlUtil;
 import io.knifer.freebox.util.hls.HLSUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.tuple.MutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * 非标准m3u8 ts代理处理器
- * 将后缀名不是"ts"的链接通过本地代理服务进行代理
+ * Proxies HLS segment URLs that use non-standard file extensions, and keeps
+ * locally cached master playlists valid by resolving child playlist URLs.
  *
  * @author Knifer
  */
 @Slf4j
 public class BadM3u8TsProxyHandler implements M3u8TsProxyHandler {
+
+    private static final Pattern HLS_URI_ATTR_PATTERN = Pattern.compile("URI=\"([^\"]+)\"");
 
     @Override
     public Pair<Boolean, String> handle(String m3u8Url, String content, String proxyUrlPrefix) {
@@ -34,7 +39,7 @@ public class BadM3u8TsProxyHandler implements M3u8TsProxyHandler {
         if (HLSUtil.isMasterPlaylist(lines)) {
             result = processMasterPlaylist(lines, baseUrl, proxyUrlPrefix);
             if (!result.getLeft()) {
-                result.setValue(content);
+                result = Pair.of(false, content);
             }
         } else {
             result = processSinglePlaylist(lines, baseUrl, proxyUrlPrefix);
@@ -44,50 +49,64 @@ public class BadM3u8TsProxyHandler implements M3u8TsProxyHandler {
         return result;
     }
 
-    /**
-     * 处理主播放列表
-     */
-    private Pair<Boolean, String> processMasterPlaylist(List<String> lines, String baseUrl, String proxyUrlPrefix) {
-        List<String> subPlaylistUrls = HLSUtil.getSubPlaylistUrls(lines, baseUrl);
-        List<String> processedSubPlaylistContents = new ArrayList<>(subPlaylistUrls.size());
-        boolean hasModified = false;
+    private Pair<Boolean, String> processMasterPlaylist(
+            List<String> lines,
+            String baseUrl,
+            String proxyUrlPrefix
+    ) {
+        List<String> processedMasterLines = new ArrayList<>(lines.size());
+        List<String> processedSubPlaylistContents = new ArrayList<>();
+        boolean hasModifiedMaster = false;
+        boolean hasModifiedSubPlaylist = false;
+        boolean nextLineIsSubPlaylist = false;
         String subPlaylistFullUrl;
         String subPlaylistContent;
         Pair<Boolean, String> result;
 
-        for (String subPlaylistUrl : subPlaylistUrls) {
-            try {
-                subPlaylistFullUrl = UrlUtil.resolveRelative(subPlaylistUrl, baseUrl);
-                subPlaylistContent = HttpUtil.getAsync(
-                        subPlaylistFullUrl,
-                        HttpHeaders.USER_AGENT,
-                        BaseValues.USER_AGENT
-                ).get(6, TimeUnit.SECONDS);
-                if (StringUtils.isBlank(subPlaylistContent)) {
-                    log.warn("subPlaylist is empty, url={}", subPlaylistUrl);
-                    continue;
+        for (String line : lines) {
+            if (nextLineIsSubPlaylist && isUrlLine(line)) {
+                subPlaylistFullUrl = UrlUtil.resolveRelative(line, baseUrl);
+                if (!subPlaylistFullUrl.equals(line)) {
+                    hasModifiedMaster = true;
                 }
-                result = processSinglePlaylist(
-                        List.of(subPlaylistContent.split("\n")),
-                        UrlUtil.getParent(subPlaylistFullUrl),
-                        proxyUrlPrefix
-                );
-                if (result.getLeft() && !hasModified) {
-                    hasModified = true;
+                processedMasterLines.add(subPlaylistFullUrl);
+                nextLineIsSubPlaylist = false;
+                try {
+                    subPlaylistContent = HttpUtil.getAsync(
+                            subPlaylistFullUrl,
+                            HttpHeaders.USER_AGENT,
+                            BaseValues.USER_AGENT
+                    ).get(6, TimeUnit.SECONDS);
+                    if (StringUtils.isBlank(subPlaylistContent)) {
+                        log.warn("subPlaylist is empty, url={}", subPlaylistFullUrl);
+                        continue;
+                    }
+                    result = processSinglePlaylist(
+                            List.of(subPlaylistContent.split("\n")),
+                            UrlUtil.getParent(subPlaylistFullUrl),
+                            proxyUrlPrefix
+                    );
+                    if (result.getLeft()) {
+                        hasModifiedSubPlaylist = true;
+                    }
+                    processedSubPlaylistContents.add(result.getRight());
+                } catch (Exception e) {
+                    log.error("process subPlaylist failed, url={}", subPlaylistFullUrl, e);
                 }
-                processedSubPlaylistContents.add(result.getRight());
-            } catch (Exception e) {
-                log.error("process subPlaylist failed, url={}", subPlaylistUrl, e);
+
+                continue;
             }
+            processedMasterLines.add(line);
+            nextLineIsSubPlaylist = line.startsWith("#EXT-X-STREAM-INF:");
         }
-        return hasModified ?
-                Pair.of(true, mergeSubPlaylists(processedSubPlaylistContents)) :
-                MutablePair.of(false, null);
+        if (hasModifiedSubPlaylist) {
+
+            return Pair.of(true, mergeSubPlaylists(processedSubPlaylistContents));
+        }
+
+        return Pair.of(hasModifiedMaster, StringUtils.join(processedMasterLines, StrPool.LF));
     }
 
-    /**
-     * 处理单个播放列表
-     */
     private Pair<Boolean, String> processSinglePlaylist(List<String> lines, String baseUrl, String proxyUrlPrefix) {
         List<String> processedLines = new ArrayList<>(lines.size());
         boolean hasModified = false;
@@ -104,33 +123,49 @@ public class BadM3u8TsProxyHandler implements M3u8TsProxyHandler {
         return Pair.of(hasModified, StringUtils.join(processedLines, StrPool.LF));
     }
 
-    /**
-     * 处理单行内容
-     */
     private String processLine(String line, String baseUrl, String proxyUrlPrefix) {
         String url;
 
         if (!isUrlLine(line)) {
 
-            return line;
+            return processUriAttributes(line, baseUrl);
         }
         url = UrlUtil.resolveRelative(line, baseUrl);
 
-        return url.toLowerCase().contains(".ts") ? url : proxyUrlPrefix + url;
+        return url.toLowerCase().contains(".ts") ?
+                url :
+                proxyUrlPrefix + URLEncoder.encode(url, StandardCharsets.UTF_8);
     }
 
-    /**
-     * 判断是否为URL行
-     */
+    private String processUriAttributes(String line, String baseUrl) {
+        Matcher matcher = HLS_URI_ATTR_PATTERN.matcher(line);
+        StringBuffer result = new StringBuffer();
+        String uri;
+        String resolvedUri;
+
+        while (matcher.find()) {
+            uri = matcher.group(1);
+            if (
+                    StringUtils.isBlank(uri) ||
+                            uri.startsWith("data:") ||
+                            uri.startsWith("http://") ||
+                            uri.startsWith("https://")
+            ) {
+                matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group()));
+                continue;
+            }
+            resolvedUri = UrlUtil.resolveRelative(uri, baseUrl);
+            matcher.appendReplacement(result, Matcher.quoteReplacement("URI=\"" + resolvedUri + "\""));
+        }
+        matcher.appendTail(result);
+
+        return result.toString();
+    }
+
     private boolean isUrlLine(String line) {
-        return StringUtils.isNotBlank(line) &&
-                !line.startsWith("#") &&
-                (line.contains("://") || line.contains("/"));
+        return StringUtils.isNotBlank(line) && !line.startsWith("#");
     }
 
-    /**
-     * 合并子播放列表
-     */
     private String mergeSubPlaylists(List<String> subPlaylistContents) {
         List<String> mergedLines;
         boolean isFirstPlaylist;

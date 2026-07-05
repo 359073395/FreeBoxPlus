@@ -26,6 +26,7 @@ import io.knifer.freebox.model.domain.ClientTVProperties;
 import io.knifer.freebox.model.s2c.*;
 import io.knifer.freebox.net.websocket.core.ClientManager;
 import io.knifer.freebox.service.MovieSearchService;
+import io.knifer.freebox.spider.builtin.BuiltInAppYsV2Spider;
 import io.knifer.freebox.spider.template.SpiderTemplate;
 import io.knifer.freebox.util.CastUtil;
 import io.knifer.freebox.util.CollectionUtil;
@@ -136,6 +137,7 @@ public class TVController implements Destroyable {
         Platform.runLater(() -> {
             stage = WindowHelper.getStage(root);
             stage.setOnCloseRequest(evt -> {
+                evt.consume();
                 destroy();
                 router.back();
             });
@@ -885,12 +887,7 @@ public class TVController implements Destroyable {
         if (StringUtils.isBlank(searchKeyword)) {
             return;
         }
-        sourceBeanKeyIterator = sourceBeanComboBox.getItems()
-                .stream()
-                .filter(SourceBean::isSearchable)
-                .map(SourceBean::getKey)
-                .toList()
-                .iterator();
+        sourceBeanKeyIterator = getSearchSourceKeys().iterator();
         if (!sourceBeanKeyIterator.hasNext()) {
             return;
         }
@@ -900,6 +897,23 @@ public class TVController implements Destroyable {
         movieSearchService.setKeyword(searchKeyword);
         movieSearchService.setSourceKeyIterator(sourceBeanKeyIterator);
         movieSearchService.start();
+    }
+
+    private List<String> getSearchSourceKeys() {
+        List<SourceBean> searchableSources = sourceBeanComboBox.getItems()
+                .stream()
+                .filter(SourceBean::isSearchable)
+                .toList();
+        boolean hasAppYsV2AggregateSource = searchableSources.stream()
+                .anyMatch(sourceBean -> BuiltInAppYsV2Spider.AGGREGATE_SOURCE_KEY.equals(sourceBean.getKey()));
+
+        if (hasAppYsV2AggregateSource) {
+            return List.of(BuiltInAppYsV2Spider.AGGREGATE_SOURCE_KEY);
+        }
+
+        return searchableSources.stream()
+                .map(SourceBean::getKey)
+                .toList();
     }
 
     @FXML

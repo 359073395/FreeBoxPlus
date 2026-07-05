@@ -8,6 +8,7 @@ import io.knifer.freebox.helper.ConfigHelper;
 import io.knifer.freebox.helper.ImageHelper;
 import io.knifer.freebox.model.common.tvbox.Movie;
 import io.knifer.freebox.model.common.tvbox.SourceBean;
+import io.knifer.freebox.spider.builtin.BuiltInAppYsV2Spider;
 import io.knifer.freebox.util.CollectionUtil;
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
@@ -142,7 +143,7 @@ public class VideoGridCellFactory implements Callback<GridView<Movie.Video>, Gri
                 tagContainer = new AnchorPane();
                 tagContainerChildren = tagContainer.getChildren();
                 // 影片左上角源名称
-                sourceName = SOURCE_KEY_AND_NAME_MAP.get(item.getSourceKey());
+                sourceName = sourceLabelText(item);
                 if (StringUtils.isNotBlank(sourceName)) {
                     sourceNameLabel = new EmojiableLabel();
                     sourceNameLabel.getStyleClass().add("movie-source-label");
@@ -219,6 +220,17 @@ public class VideoGridCellFactory implements Callback<GridView<Movie.Video>, Gri
             };
             addEventFilter(MouseEvent.MOUSE_CLICKED, eventFilter);
             setId(itemId);
+        }
+
+        private String sourceLabelText(Movie.Video item) {
+            if (
+                    BuiltInAppYsV2Spider.AGGREGATE_SOURCE_KEY.equals(item.getSourceKey()) &&
+                            StringUtils.isNotBlank(item.getTag())
+            ) {
+                return item.getTag();
+            }
+
+            return SOURCE_KEY_AND_NAME_MAP.get(item.getSourceKey());
         }
     }
 

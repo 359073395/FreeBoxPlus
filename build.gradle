@@ -173,9 +173,12 @@ extraJavaModuleInfo {
 
 test {
     useJUnitPlatform()
+    systemProperty 'freebox.profile', 'DEV'
 }
 
-def isPackaging = gradle.startParameter.taskNames.contains('jpackage')
+def isPackaging = gradle.startParameter.taskNames.any {
+    it == 'jlink' || it == 'jlinkZip' || it.startsWith('jpackage')
+}
 sourceSets {
     main {
         resources {
@@ -218,7 +221,7 @@ run {
     }
 }
 
-def appDisplayName = 'FreeBox'
+def appDisplayName = 'FreeBox Plus'
 jlink {
     imageZip = project.file(resolveBuildDir("/distributions/app-${javafx.platform.classifier}.zip"))
     options = ['--strip-debug', '--compress', '2', '--no-header-files', '--no-man-pages']
@@ -262,7 +265,7 @@ jlink {
                 project.getProperties().get('jpackage.installerType') :
                 'msi'
         appVersion = project.version
-        vendor = 'knifer'
+        vendor = 'FreeBox Plus contributors'
         installerOptions = [
                 '--verbose',
                 '--temp', 'jpackage_temp'
@@ -274,7 +277,7 @@ jlink {
                     '--win-menu',
                     '--win-shortcut',
                     '--win-shortcut-prompt',
-                    '--win-upgrade-uuid', '8EA2474F-D1AB-A3A7-CD9A-ED7895F4CAA4',
+                    '--win-upgrade-uuid', '91D3535E-7B42-4CF5-9EF8-2F57D4934212',
                     '--resource-dir', "${projectDir}/resources/wix"
             ]
             if ('true' == xProps.get('debug')) {
@@ -283,7 +286,7 @@ jlink {
         } else if (org.gradle.internal.os.OperatingSystem.current().linux) {
             icon = "${projectDir}/resources/logo/FreeBox.png"
             installerOptions += [
-                    '--linux-package-name', 'freebox',
+                    '--linux-package-name', 'freebox-plus',
                     '--linux-shortcut',
                     '--linux-deb-maintainer', 'knifer@duck.com',
                     '--linux-menu-group', 'AudioVideo;Audio;Video;',

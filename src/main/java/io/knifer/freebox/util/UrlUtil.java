@@ -4,6 +4,7 @@ import lombok.experimental.UtilityClass;
 import org.apache.commons.lang3.StringUtils;
 
 import javax.annotation.Nullable;
+import java.net.URI;
 
 /**
  * Url相关工具类
@@ -23,15 +24,22 @@ public class UrlUtil {
     public String resolveRelative(String relativeUrl, String baseUrl) {
         if (
                 StringUtils.isBlank(baseUrl) ||
+                StringUtils.isBlank(relativeUrl) ||
                 relativeUrl.startsWith("http://") ||
                 relativeUrl.startsWith("https://")
         ) {
 
             return relativeUrl;
         }
-        baseUrl = StringUtils.appendIfMissing(baseUrl, "/");
-        baseUrl = StringUtils.removeStart(baseUrl, '/');
+        try {
 
-        return baseUrl + relativeUrl;
+            return URI.create(baseUrl).resolve(relativeUrl).toString();
+        } catch (Exception ignored) {
+            baseUrl = StringUtils.appendIfMissing(baseUrl, "/");
+            baseUrl = StringUtils.removeEnd(baseUrl, "/");
+            relativeUrl = StringUtils.removeStart(relativeUrl, "/");
+
+            return baseUrl + "/" + relativeUrl;
+        }
     }
 }

@@ -8,6 +8,7 @@ import io.knifer.freebox.model.domain.LiveChannelGroup;
 import net.bjoernpetersen.m3u.M3uParser;
 import net.bjoernpetersen.m3u.model.M3uEntry;
 import org.apache.commons.lang3.StringUtils;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -23,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class M3u8ParserTest {
 
     @Test
+    @Disabled("Manual parser experiment depends on a local E:\\下载\\APTV.m3u file.")
     void test() throws IOException {
 //        List<M3uEntry> entries = M3uParser.parse(HttpUtil.get("https://ghfast.top/https://raw.githubusercontent.com/YueChan/Live/refs/heads/main/APTV.m3u"));
         List<M3uEntry> m3uEntries = M3uParser.parse(Path.of("E:\\下载\\APTV.m3u"));

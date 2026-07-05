@@ -33,6 +33,7 @@ public class SingleInstanceApplicationHandler implements NoParameterHandler {
     private ServerSocket server;
 
     private final static String WAKEUP = "wakeup";
+    private final static int FIRST_PORT = 31077;
     private final static Path LOCKFILE_PATH = StorageHelper.getLocalStoragePath().resolve(".lock");
 
     @Override
@@ -69,11 +70,11 @@ public class SingleInstanceApplicationHandler implements NoParameterHandler {
      * 启动服务（会创建锁文件）
      */
     private void startServer() {
-        int port = 10000;
+        int port = FIRST_PORT;
 
         do {
             try {
-                server = new ServerSocket(port, 0, InetAddress.getLocalHost());
+                server = new ServerSocket(port, 0, InetAddress.getLoopbackAddress());
             } catch (IOException e) {
                 server = null;
                 port++;
@@ -120,9 +121,10 @@ public class SingleInstanceApplicationHandler implements NoParameterHandler {
 
     private void wakeup() {
         log.info("user try starting another application instance, wakeup exists application");
-        Platform.runLater(() -> Window.getWindows().forEach(window -> {
+        Platform.runLater(() -> Window.getWindows().stream().filter(Window::isShowing).forEach(window -> {
             if (window instanceof Stage stage) {
                 // 唤起窗口
+                stage.setIconified(false);
                 stage.toFront();
                 stage.setAlwaysOnTop(true);
                 stage.setAlwaysOnTop(false);
@@ -132,7 +134,7 @@ public class SingleInstanceApplicationHandler implements NoParameterHandler {
 
     private boolean tryToWakeupExistedInstance(int port) {
         try (
-                Socket socket = new Socket(InetAddress.getLocalHost(), port);
+                Socket socket = new Socket(InetAddress.getLoopbackAddress(), port);
                 OutputStream out = socket.getOutputStream();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()))
         ) {
@@ -152,8 +154,10 @@ public class SingleInstanceApplicationHandler implements NoParameterHandler {
 
     public void releaseLock() {
         try {
-            server.close();
-            Files.delete(LOCKFILE_PATH);
+            if (server != null && !server.isClosed()) {
+                server.close();
+            }
+            Files.deleteIfExists(LOCKFILE_PATH);
         } catch (IOException e) {
             log.error("release lock failed", e);
         }

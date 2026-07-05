@@ -76,6 +76,10 @@ public class Router {
 
         if (stage != null) {
             stage.show();
+            if (current != null && current != stage && current.isShowing()) {
+                current.hide();
+            }
+            current = stage;
         }
     }
 

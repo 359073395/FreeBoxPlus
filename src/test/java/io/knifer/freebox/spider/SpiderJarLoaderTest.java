@@ -4,6 +4,7 @@ import io.knifer.freebox.model.domain.FreeBoxApiConfig;
 import io.knifer.freebox.model.domain.FreeBoxSourceBean;
 import io.knifer.freebox.util.catvod.SpiderInvokeUtil;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -34,8 +35,9 @@ public class SpiderJarLoaderTest {
     }
 
     @Test
+    @Disabled("Integration test downloads and executes a third-party Spider; keep unit test runs deterministic.")
     void test() {
-        SpiderJarLoader spiderJarLoader = new SpiderJarLoader();
+        SpiderJarLoader spiderJarLoader = new SpiderJarLoader(() -> null);
         Object spider;
 
         spiderJarLoader.setApiConfig(apiConfig);

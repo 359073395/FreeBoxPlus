@@ -18,13 +18,14 @@ import java.io.IOException;
 
 public class FreeBoxApplication extends Application {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(FreeBoxApplication.class);
+
     private SplashScreen splashScreen;
     private Context context;
 
     @Override
     public void start(Stage stage) throws IOException {
         LoadConfigService loadConfigService;
-        Logger logger;
 
         try {
             // 启动画面
@@ -36,17 +37,21 @@ public class FreeBoxApplication extends Application {
                 IOC.init(stage);
                 context = IOC.getBean(Context.class);
                 context.init(this, () -> {
+                    LOGGER.info("loading primary window");
                     FXMLUtil.load(Views.HOME, stage);
-                    stage.setTitle("FreeBox");
+                    stage.setTitle("FreeBox Plus");
+                    stage.centerOnScreen();
                     stage.show();
+                    stage.setIconified(false);
+                    stage.toFront();
+                    LOGGER.info("primary window shown");
                     context.postEvent(AppEvents.APP_INITIALIZED);
                     closeSplashScreen();
                 });
             });
             loadConfigService.start();
         } catch (Exception e) {
-            logger = LoggerFactory.getLogger(FreeBoxApplication.class);
-            logger.error("app start failed");
+            LOGGER.error("app start failed", e);
             closeSplashScreen();
             ToastHelper.showException(e);
         }

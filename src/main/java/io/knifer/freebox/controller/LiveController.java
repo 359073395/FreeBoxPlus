@@ -66,6 +66,7 @@ public class LiveController implements Destroyable {
     private final BooleanProperty loadingProperty = new SimpleBooleanProperty(true);
 
     private BasePlayer<?> player;
+    private volatile boolean destroying;
 
     private Service<List<LiveChannelGroup>> loadLiveChannelGroupService;
 
@@ -101,7 +102,10 @@ public class LiveController implements Destroyable {
                     return;
                 }
                 clientType = clientInfo.getClientType();
-                WindowHelper.getStage(playerHBox).setOnCloseRequest(event -> destroy());
+                WindowHelper.getStage(playerHBox).setOnCloseRequest(event -> {
+                    event.consume();
+                    destroy();
+                });
                 initProperties(clientInfo);
                 if (clientType == ClientType.SINGLE_LIVE) {
                     singleLiveClientTypeInitialize(clientInfo, rootHeightProp, playerHBoxHeightProp);
@@ -240,18 +244,25 @@ public class LiveController implements Destroyable {
 
     @Override
     public void destroy() {
+        if (destroying) {
+
+            return;
+        }
+        destroying = true;
         if (loadLiveChannelGroupService != null && loadLiveChannelGroupService.isRunning()) {
             loadLiveChannelGroupService.cancel();
         }
         if (player != null) {
             saveClientProperties();
+            router.back();
             AsyncUtil.execute(() -> {
                 FileUtil.clean(LIVE_CONFIG_CACHE_PATH.toFile());
                 player.destroy();
             });
+        } else {
+            router.back();
         }
         ImageHelper.clearCache();
-        router.back();
     }
 
     private void saveClientProperties() {

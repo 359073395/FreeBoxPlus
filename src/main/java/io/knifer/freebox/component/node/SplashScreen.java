@@ -59,7 +59,7 @@ public class SplashScreen {
             scene.setCursor(Cursor.WAIT);
 
             stage.setScene(scene);
-            stage.setTitle("FreeBox");
+            stage.setTitle("FreeBox Plus");
             stage.sizeToScene();
             stage.getIcons().add(image);
             screenBounds = Screen.getPrimary().getVisualBounds();

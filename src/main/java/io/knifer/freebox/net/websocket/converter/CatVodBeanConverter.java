@@ -138,7 +138,7 @@ public class CatVodBeanConverter {
         video.setSourceKey(sourceKey);
         playFroms = StringUtils.split(vod.getVodPlayFrom(), "$$$");
         vodPlayUrl = vod.getVodPlayUrl();
-        if (!ArrayUtils.isEmpty(playFroms) || StringUtils.isNotBlank(vodPlayUrl)) {
+        if (!ArrayUtils.isEmpty(playFroms) && StringUtils.isNotBlank(vodPlayUrl)) {
             playUrls = vodPlayUrl.split("\\$\\$\\$");
             if (!ArrayUtils.isEmpty(playUrls)) {
                 urlInfos = new ArrayList<>(playFroms.length);
@@ -159,7 +159,7 @@ public class CatVodBeanConverter {
                     }
                     infoBeans = Arrays.stream(eps)
                             .map(epStr -> {
-                                String[] ep = epStr.split("\\$");
+                                String[] ep = epStr.split("\\$", 2);
 
                                 if (ArrayUtils.getLength(ep) != 2) {
                                     return null;

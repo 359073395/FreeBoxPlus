@@ -181,10 +181,20 @@ public class Context {
     private void doInit(Runnable callback) {
         // 清理临时目录
         StorageHelper.clearTemp();
+        ensureSpiderTemplateMap();
         // 初始化服务管理器
         serviceManager.init(callback);
         log.info("application initialized");
         initFlag = true;
+    }
+
+    private void ensureSpiderTemplateMap() {
+        if (spiderTemplateMap == null) {
+            spiderTemplateMap = Map.of(
+                    ClientType.TVBOX_K, IOC.getBean(KebSocketSpiderTemplate.class),
+                    ClientType.CATVOD_SPIDER, IOC.getBean(FreeBoxSpiderTemplate.class)
+            );
+        }
     }
 
     public void postEvent(Object object) {
@@ -205,6 +215,8 @@ public class Context {
         if (clientInfo == null) {
             throw new IllegalStateException("no client connected");
         }
+
+        ensureSpiderTemplateMap();
 
         return spiderTemplateMap.get(clientInfo.getClientType());
     }

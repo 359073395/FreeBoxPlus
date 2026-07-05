@@ -113,6 +113,11 @@ public class HttpUtil {
     }
 
     public String parseUrl(String url) {
+        HttpUrl parsedUrl = HttpUrl.parse(url);
+
+        if (parsedUrl != null) {
+            return parsedUrl.toString();
+        }
         String[] protocolAndPath = url.split("://", 2);
         String protocol = protocolAndPath[0];
         String[] hostAndPath = protocolAndPath[1].split("/", 2);

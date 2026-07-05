@@ -27,6 +27,7 @@ import io.knifer.freebox.model.s2c.DeleteMovieCollectionDTO;
 import io.knifer.freebox.model.s2c.GetMovieCollectedStatusDTO;
 import io.knifer.freebox.model.s2c.GetPlayerContentDTO;
 import io.knifer.freebox.model.s2c.SaveMovieCollectionDTO;
+import io.knifer.freebox.spider.builtin.BuiltInAppYsV2Spider;
 import io.knifer.freebox.spider.template.SpiderTemplate;
 import io.knifer.freebox.util.AsyncUtil;
 import io.knifer.freebox.util.CollectionUtil;
@@ -96,6 +97,7 @@ public class VideoController extends BaseController implements Destroyable {
     private BasePlayer<?> player;
     private SpiderTemplate template;
     private Consumer<VideoPlayInfoBO> onClose;
+    private volatile boolean destroying;
 
     private M3u8AdFilterHandler m3u8AdFilterHandler;
     private M3u8TsProxyHandler m3u8TsProxyHandler;
@@ -145,7 +147,10 @@ public class VideoController extends BaseController implements Destroyable {
             );
             // 绑定播放下一集事件
             player.setOnStepForward(this::onPlayerStepForward);
-            WindowHelper.getStage(root).setOnCloseRequest(evt -> destroy());
+            WindowHelper.getStage(root).setOnCloseRequest(evt -> {
+                evt.consume();
+                destroy();
+            });
             videoDetailSplitPane.minHeightProperty().bind(root.heightProperty());
             putMovieDataInView();
             startPlayVideo();
@@ -163,6 +168,13 @@ public class VideoController extends BaseController implements Destroyable {
         Button epBtn;
 
         if (playingVideo == null) {
+            return;
+        }
+        if (isBuiltInAppYsV2Playback()) {
+            Platform.runLater(() ->
+                    player.showToast(I18nHelper.get(I18nKeys.VIDEO_ERROR_SOURCE_NOT_SUPPORTED))
+            );
+
             return;
         }
         beanIter = playingUrlInfo.getBeanList().iterator();
@@ -517,6 +529,9 @@ public class VideoController extends BaseController implements Destroyable {
                             ToastHelper.showErrorI18n(I18nKeys.VIDEO_ERROR_NO_DATA);
                             return;
                         }
+                        if (StringUtils.startsWithIgnoreCase(playUrl, "http")) {
+                            playUrl = HttpUtil.parseUrl(playUrl);
+                        }
                         elm = propsObj.get("parse");
                         parse = elm == null ? 0 : elm.getAsInt();
                         elm = propsObj.get("jx");
@@ -525,7 +540,13 @@ public class VideoController extends BaseController implements Destroyable {
                         headers = elm == null ? Map.of() : GsonUtil.toStringMap(elm);
                         videoTitle = "《" + video.getName() + "》" + flag + " - " + urlInfoBean.getName();
                         if (parse == 0) {
-                            if (ConfigHelper.getAdFilter() && playUrl.contains(".m3u8")) {
+                            if (isBuiltInAppYsV2Playback() && playUrl.contains(".m3u8")) {
+                                proxyM3u8ForPlayback(playUrl, headers, proxyUrl -> Platform.runLater(() -> player.play(TVPlayBO.of(
+                                        proxyUrl, headers, videoTitle, progress, false
+                                ))));
+                            } else if (ConfigHelper.getAdFilter() &&
+                                    playUrl.contains(".m3u8") &&
+                                    !BuiltInAppYsV2Spider.AGGREGATE_SOURCE_KEY.equals(video.getSourceKey())) {
                                 // 处理m3u8广告过滤、ts代理
                                 filterAdAndProxy(playUrl, headers, isAdFilteredAndProxyUrl -> {
                                     Boolean isAdFiltered = isAdFilteredAndProxyUrl.getLeft();
@@ -558,6 +579,14 @@ public class VideoController extends BaseController implements Destroyable {
                         playingInfoBean = urlInfoBean;
                     })
         );
+    }
+
+    private boolean isBuiltInAppYsV2Playback() {
+        return source != null &&
+                (
+                        BuiltInAppYsV2Spider.AGGREGATE_SOURCE_KEY.equals(source.getKey()) ||
+                                BuiltInAppYsV2Spider.API_NAME.equalsIgnoreCase(StringUtils.trimToEmpty(source.getApi()))
+                );
     }
 
     /**
@@ -622,7 +651,7 @@ public class VideoController extends BaseController implements Destroyable {
                 try {
                     proxyTsFlagAndProxiedM3u8Content =
                             m3u8TsProxyHandler.handle(
-                                    playUrlForTsProxy, content, proxyUrlPrefix + "proxy/ts/"
+                                    playUrlForTsProxy, content, proxyUrlPrefix + "/ts/"
                             );
                     if (proxyTsFlagAndProxiedM3u8Content.getLeft()) {
                         content = proxyTsFlagAndProxiedM3u8Content.getRight();
@@ -655,6 +684,52 @@ public class VideoController extends BaseController implements Destroyable {
      * @param proxyHeaders 代理请求头
      * @return 代理链接
      */
+    private void proxyM3u8ForPlayback(String playUrl, Map<String, String> headers, Consumer<String> callback) {
+        AsyncUtil.execute(() -> {
+            List<String> requestHeaders;
+            Request request;
+            String content;
+            String proxyUrlPrefix;
+            Map<String, List<String>> proxyHeaders;
+            Pair<Boolean, String> proxiedM3u8Content;
+            String resultPlayUrl;
+
+            requestHeaders = Lists.newArrayList(HttpHeaders.USER_AGENT, BaseValues.USER_AGENT);
+            if (!headers.isEmpty()) {
+                headers.forEach((k, v) -> {
+                    requestHeaders.add(k);
+                    requestHeaders.add(v);
+                });
+            }
+            request = new Request.Builder()
+                    .url(HttpUtil.parseUrl(playUrl))
+                    .headers(Headers.of(requestHeaders.toArray(ArrayUtils.EMPTY_STRING_ARRAY)))
+                    .build();
+            try (Response resp = HttpUtil.getClient().newCall(request).execute()) {
+                if (!resp.isSuccessful() || resp.body() == null) {
+                    callback.accept(playUrl);
+
+                    return;
+                }
+                proxyUrlPrefix = ConfigHelper.getProxyUrl(true);
+                content = resp.body().string();
+                proxyHeaders = Maps.filterKeys(
+                        resp.headers().toMultimap(), key -> !HTTP_HEADERS_PROXY_EXCLUDE.contains(key)
+                );
+                proxiedM3u8Content = m3u8TsProxyHandler.handle(playUrl, content, proxyUrlPrefix + "/ts/");
+                resultPlayUrl = proxyM3u8(
+                        proxiedM3u8Content.getLeft() ? proxiedM3u8Content.getRight() : content,
+                        proxyUrlPrefix,
+                        proxyHeaders
+                );
+                callback.accept(resultPlayUrl);
+            } catch (Exception e) {
+                log.warn("proxy m3u8 for playback exception", e);
+                callback.accept(playUrl);
+            }
+        });
+    }
+
     private String proxyM3u8(String m3u8Content, String proxyUrlPrefix, Map<String, List<String>> proxyHeaders) {
         String proxyUrl = proxyUrlPrefix + "/proxy-cache/" + CacheKeys.AD_FILTERED_M3U8;
 
@@ -669,12 +744,15 @@ public class VideoController extends BaseController implements Destroyable {
 
     @Override
     public void destroy() {
-        AsyncUtil.execute(() -> {
-            updatePlayInfo();
-            onClose.accept(playInfo);
-            player.destroy();
-        });
+        if (destroying) {
+
+            return;
+        }
+        destroying = true;
+        updatePlayInfo();
+        onClose.accept(playInfo);
         router.back();
+        AsyncUtil.execute(() -> player.destroy());
     }
 
     private void updatePlayInfo() {

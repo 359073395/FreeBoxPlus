@@ -32,7 +32,7 @@ public class FreeBoxSourceBean {
         sourceBean.setQuickSearch(this.quickSearch);
         sourceBean.setFilterable(this.filterable);
         if (this.ext != null) {
-            sourceBean.setExt(JSONUtil.toJsonStr(this.ext));
+            sourceBean.setExt(this.ext instanceof String extStr ? extStr : JSONUtil.toJsonStr(this.ext));
         }
 
         return sourceBean;
